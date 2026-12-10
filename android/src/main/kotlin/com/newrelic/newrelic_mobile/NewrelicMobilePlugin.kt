@@ -115,6 +115,12 @@ class NewrelicMobilePlugin : FlutterPlugin, MethodCallHandler {
                     NewRelic.disableFeature(FeatureFlag.OfflineStorage)
                 }
 
+                if (call.argument<Boolean>("distributedTracingEnabled") as Boolean) {
+                    NewRelic.enableFeature(FeatureFlag.DistributedTracing)
+                } else {
+                    NewRelic.disableFeature(FeatureFlag.DistributedTracing)
+                }
+
                 val useDefaultCollectorAddress =
                     call.argument<String>("collectorAddress") == null ||
                             (call.argument<String>("collectorAddress") as String).isEmpty()
