@@ -164,7 +164,7 @@ class NewrelicMobile {
       'webViewInstrumentation': config.webViewInstrumentation,
       'nsUrlSessionInstrumentationEnabled':
           config.nsUrlSessionInstrumentationEnabled,
-      'excludedNetworkRequestDomains': config.excludedNetworkRequestDomains,
+      'reportedNetworkRequestDomains': config.reportedNetworkRequestDomains,
       'analyticsEventEnabled': config.analyticsEventEnabled,
       'crashReportingEnabled': config.crashReportingEnabled,
       'interactionTracingEnabled': config.interactionTracingEnabled,

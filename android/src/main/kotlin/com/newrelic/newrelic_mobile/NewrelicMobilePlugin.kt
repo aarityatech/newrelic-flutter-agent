@@ -15,9 +15,9 @@ import com.newrelic.agent.android.FeatureFlag
 import com.newrelic.agent.android.HttpHeaders
 import com.newrelic.agent.android.NewRelic
 import com.newrelic.agent.android.analytics.AnalyticsAttribute
+import com.newrelic.agent.android.analytics.AnalyticsControllerImpl
 import com.newrelic.agent.android.analytics.AnalyticsEvent
 import com.newrelic.agent.android.analytics.EventListener
-import com.newrelic.agent.android.analytics.EventManager
 import com.newrelic.agent.android.analytics.NetworkRequestErrorEvent
 import com.newrelic.agent.android.analytics.NetworkRequestEvent
 import com.newrelic.agent.android.logging.AgentLog
@@ -127,6 +127,9 @@ class NewrelicMobilePlugin : FlutterPlugin, MethodCallHandler {
                     NewRelic.disableFeature(FeatureFlag.DistributedTracing)
                 }
 
+                call.argument<List<String>>("reportedNetworkRequestDomains")
+                    ?.let { NetworkRequestDomainFilter.install(it) }
+
                 val useDefaultCollectorAddress =
                     call.argument<String>("collectorAddress") == null ||
                             (call.argument<String>("collectorAddress") as String).isEmpty()
@@ -161,12 +164,6 @@ class NewrelicMobilePlugin : FlutterPlugin, MethodCallHandler {
 
                 }
 
-
-                val excludedDomains =
-                    call.argument<List<String>>("excludedNetworkRequestDomains").orEmpty()
-                if (excludedDomains.isNotEmpty()) {
-                    NewRelic.setEventListener(ExcludedDomainEventListener(excludedDomains))
-                }
 
                 NewRelic.setAttribute("DartVersion", dartVersion)
                 StatsEngine.get().inc("Supportability/Mobile/Android/Flutter/Agent/$AGENT_VERSION")
@@ -490,15 +487,22 @@ class NewrelicMobilePlugin : FlutterPlugin, MethodCallHandler {
 
 
 /**
- * Drops MobileRequest/MobileRequestError events for the given domains before
- * they are queued. Android weaves HTTP at build time, so vetoing the event is
- * the only hook available. Applies to manually reported events too.
+ * Keeps MobileRequest/MobileRequestError events only for [domains] and their
+ * subdomains, manually reported ones included. Android weaves HTTP calls into
+ * third-party SDKs at build time, so vetoing the event before it is queued is
+ * the only hook. Every other callback goes to the agent's own listener.
  */
-internal class ExcludedDomainEventListener(excludedDomains: List<String>) : EventListener {
+internal class NetworkRequestDomainFilter(
+    domains: List<String>,
+    private val defaults: EventListener,
+) : EventListener by defaults {
 
-    private val excludedDomains = excludedDomains.map { it.lowercase() }
+    private val domains = domains.map { it.lowercase() }
 
-    override fun onEventAdded(event: AnalyticsEvent): Boolean {
+    override fun onEventAdded(event: AnalyticsEvent): Boolean =
+        isReported(event) && defaults.onEventAdded(event)
+
+    private fun isReported(event: AnalyticsEvent): Boolean {
         if (event !is NetworkRequestEvent && event !is NetworkRequestErrorEvent) return true
 
         val domain = event.attributeSet
@@ -507,21 +511,18 @@ internal class ExcludedDomainEventListener(excludedDomains: List<String>) : Even
             ?.lowercase()
             ?: return true
 
-        return excludedDomains.none { domain == it || domain.endsWith(".$it") }
+        return domains.any { domain == it || domain.endsWith(".$it") }
     }
 
-    // Mirrors EventManagerImpl defaults: true from onEventOverflow means DROP.
-    override fun onEventOverflow(event: AnalyticsEvent): Boolean = false
-
-    override fun onEventEvicted(event: AnalyticsEvent): Boolean = true
-
-    override fun onEventQueueSizeExceeded(currentQueueSize: Int) {}
-
-    override fun onEventQueueTimeExceeded(maxBufferTimeInSec: Int) {}
-
-    override fun onEventFlush() {}
-
-    override fun onStart(eventManager: EventManager) {}
-
-    override fun onShutdown() {}
+    companion object {
+        /** Call before NewRelic.start() so requests made while it starts are filtered. */
+        fun install(domains: List<String>) {
+            // The event manager is the agent's default listener. Not its current
+            // listener: with session replay on, setEventListener nests ours in that
+            // one, and delegating to it would recurse.
+            val defaults =
+                AnalyticsControllerImpl.getInstance().eventManager as? EventListener ?: return
+            NewRelic.setEventListener(NetworkRequestDomainFilter(domains, defaults))
+        }
+    }
 }
