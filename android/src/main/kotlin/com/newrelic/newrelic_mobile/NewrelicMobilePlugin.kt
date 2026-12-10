@@ -41,7 +41,7 @@ class NewrelicMobilePlugin : FlutterPlugin, MethodCallHandler {
     private lateinit var channel: MethodChannel
     private lateinit var context: Context
     companion object {
-        private const val AGENT_VERSION = "1.2.11"
+        private const val AGENT_VERSION = "1.3.5"
     }
     override fun onAttachedToEngine(@NonNull flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
         channel = MethodChannel(flutterPluginBinding.binaryMessenger, "newrelic_mobile")
@@ -119,6 +119,12 @@ class NewrelicMobilePlugin : FlutterPlugin, MethodCallHandler {
                     NewRelic.enableFeature(FeatureFlag.OfflineStorage)
                 } else {
                     NewRelic.disableFeature(FeatureFlag.OfflineStorage)
+                }
+
+                if (call.argument<Boolean>("distributedTracingEnabled") as Boolean) {
+                    NewRelic.enableFeature(FeatureFlag.DistributedTracing)
+                } else {
+                    NewRelic.disableFeature(FeatureFlag.DistributedTracing)
                 }
 
                 val useDefaultCollectorAddress =

@@ -53,7 +53,7 @@ void main() {
   const megaBytes = 100;
   const maxBufferTime = 300;
   const metricUnitBytes = "bytes";
-  const agentVersion = "1.2.11";
+  const agentVersion = "1.3.5";
   const traceData = {
     "id": "1",
     "guid": "2",
@@ -553,6 +553,55 @@ void main() {
       'responseBody': responseBody,
       'traceAttributes': null,
       'params': null
+    };
+    expect(methodCalLogs, <Matcher>[
+      isMethodCall(
+        'noticeHttpTransaction',
+        arguments: params,
+      )
+    ]);
+  });
+
+  test(
+      'test noticeHttpTransaction should omit the newrelic trace attribute on iOS Platform when native does not provide one',
+      () async {
+    var platformManger = MockPlatformManager();
+    PlatformManager.setPlatformInstance(platformManger);
+    when(platformManger.isAndroid()).thenAnswer((realInvocation) => false);
+    when(platformManger.isIOS()).thenAnswer((realInvocation) => true);
+
+    final traceDataWithoutNewrelicHeader = {
+      DTTraceTags.traceState: traceData[DTTraceTags.traceState],
+      DTTraceTags.traceParent: traceData[DTTraceTags.traceParent],
+    };
+
+    await NewrelicMobile.instance.noticeHttpTransaction(
+        url,
+        httpMethod,
+        statusCode,
+        startTime,
+        endTime,
+        bytesSent,
+        bytesReceived,
+        traceDataWithoutNewrelicHeader,
+        responseBody: responseBody,
+        httpParams: httpParams);
+
+    final traceAttributes = {
+      DTTraceTags.traceParent: traceData[DTTraceTags.traceParent],
+      DTTraceTags.traceState: traceData[DTTraceTags.traceState],
+    };
+    final Map<String, dynamic> params = <String, dynamic>{
+      'url': url,
+      'httpMethod': httpMethod,
+      'statusCode': statusCode,
+      'startTime': startTime,
+      'endTime': endTime,
+      'bytesSent': bytesSent,
+      'bytesReceived': bytesReceived,
+      'responseBody': responseBody,
+      'traceAttributes': traceAttributes,
+      'params': httpParams
     };
     expect(methodCalLogs, <Matcher>[
       isMethodCall(
@@ -1473,6 +1522,56 @@ void main() {
         arguments: params,
       )
     ]);
+  });
+
+  group('shouldReportHttpTransaction', () {
+    setUp(() {
+      NewrelicMobile.instance.setAgentConfiguration(
+          Config(accessToken: appToken, distributedTracingEnabled: false));
+    });
+
+    tearDown(() {
+      NewrelicMobile.instance.shouldReportHttpTransaction = null;
+    });
+
+    Future<void> notice() => NewrelicMobile.instance.noticeHttpTransaction(
+        url,
+        httpMethod,
+        statusCode,
+        startTime,
+        endTime,
+        bytesSent,
+        bytesReceived,
+        null,
+        responseBody: responseBody,
+        httpParams: httpParams);
+
+    test('skips the transaction when it returns false', () async {
+      NewrelicMobile.instance.shouldReportHttpTransaction = (_, __, ___) {
+        return false;
+      };
+
+      await notice();
+
+      expect(methodCalLogs, isEmpty);
+    });
+
+    test('reports the transaction when it returns true', () async {
+      final seen = <List<Object>>[];
+      NewrelicMobile.instance.shouldReportHttpTransaction =
+          (url, method, status) {
+        seen.add([url, method, status]);
+        return true;
+      };
+
+      await notice();
+
+      expect(seen, [
+        [url, httpMethod, statusCode]
+      ]);
+      expect(
+          methodCalLogs.map((call) => call.method), ['noticeHttpTransaction']);
+    });
   });
 
   test(

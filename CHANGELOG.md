@@ -1,4 +1,52 @@
+### 1.3.5
+
+## Enhancements
+
+- Updated the native Android agent to version 7.8.5.
+- Updated the native iOS agent to version 7.7.10 for Swift Package Manager. CocoaPods installs stay on 7.7.9 because 7.7.10 is not available on CocoaPods.
+
+### 1.3.4
+
+## Enhancements
+
+- Updated the native Android agent to version 7.8.4.
+- Updated the native iOS agent to version 7.7.9.
+
+### 1.3.3
+
+## Enhancements
+
+- Updated the native iOS agent to version 7.7.8.
+
+### 1.3.2
+
+## Enhancements
+
+- Updated the native Android agent to version 7.8.3.
+
+### 1.3.1
+
+## Enhancements
+
+- Updated the native iOS agent to version 7.7.7.
+
+### 1.3.0
+
+## Bug Fixes
+
+- Fixed an issue where a tracked HTTP header sent with more than one value would fail the request being instrumented. Multi-valued headers are now recorded as a single comma-separated value, and tracked header entries that cannot be read are skipped instead of throwing.
+- Fixed the `Flutter Agent Version` attribute reporting a stale version, as the release process no longer updated the Dart agent version constant.
+
+## Enhancements
+
+- Updated the native Android agent to version 7.8.2.
+- Updated the native iOS agent to version 7.7.6.
+
 ### 1.2.11
+
+## Bug Fixes
+
+- Fixed the iOS bridge hardcoding `andParams: nil`, which silently dropped custom `httpParams` and tracked-header values from `MobileRequest`/`MobileRequestError` events. Android already forwarded params correctly.
 
 ## Enhancements
 
