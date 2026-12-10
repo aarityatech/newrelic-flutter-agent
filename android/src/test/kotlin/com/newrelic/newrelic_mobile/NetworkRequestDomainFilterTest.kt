@@ -10,10 +10,14 @@ import com.newrelic.agent.android.analytics.AnalyticsEvent
 import com.newrelic.agent.android.analytics.CustomEvent
 import com.newrelic.agent.android.analytics.EventListener
 import com.newrelic.agent.android.analytics.EventManager
+import com.newrelic.agent.android.analytics.EventManagerImpl
 import com.newrelic.agent.android.analytics.NetworkRequestErrorEvent
 import com.newrelic.agent.android.analytics.NetworkRequestEvent
+import com.newrelic.agent.android.sessionReplay.CompositeEventListener
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -82,6 +86,107 @@ class NetworkRequestDomainFilterTest {
         assertEquals(listOf("overflow", "evicted", "size:60", "time:300"), defaults.calls)
     }
 
+    @Test
+    fun filtersRequestsRestoredFromTheEventStore() {
+        assertTrue(filter.onEventAdded(restored(request("apis.sahi.com"))))
+        assertFalse(filter.onEventAdded(restored(request("sdk-03.moengage.com"))))
+        assertFalse(filter.onEventAdded(restored(requestError("sdk-03.moengage.com"))))
+    }
+
+    @Test
+    fun installKeepsTheHostListenersVeto() {
+        val eventManager = EventManagerImpl()
+        val host = RecordingListener(accept = false)
+        eventManager.setEventListener(host)
+
+        NetworkRequestDomainFilter.install(listOf("sahi.com"), eventManager)
+
+        assertFalse(eventManager.listener.onEventAdded(request("apis.sahi.com")))
+        assertFalse(eventManager.listener.onEventAdded(CustomEvent("Custom")))
+        eventManager.listener.onEventFlush()
+        assertEquals(listOf("flush"), host.calls)
+    }
+
+    @Test
+    fun installWithoutAHostListenerDelegatesToTheEventManager() {
+        val eventManager = EventManagerImpl()
+
+        NetworkRequestDomainFilter.install(listOf("sahi.com"), eventManager)
+
+        assertSame(eventManager, (eventManager.listener as NetworkRequestDomainFilter).previous)
+    }
+
+    @Test
+    fun reinstallingReplacesThePluginsFilter() {
+        val eventManager = EventManagerImpl()
+        val host = RecordingListener()
+        eventManager.setEventListener(host)
+
+        NetworkRequestDomainFilter.install(listOf("sahi.com"), eventManager)
+        NetworkRequestDomainFilter.install(listOf("vendor.co"), eventManager)
+
+        val filter = eventManager.listener as NetworkRequestDomainFilter
+        assertSame(host, filter.previous)
+        assertTrue(filter.onEventAdded(request("vendor.co")))
+        assertFalse(filter.onEventAdded(request("apis.sahi.com")))
+    }
+
+    @Test
+    fun installingNullRestoresThePreviousListener() {
+        val eventManager = EventManagerImpl()
+        val host = RecordingListener()
+        eventManager.setEventListener(host)
+
+        NetworkRequestDomainFilter.install(listOf("sahi.com"), eventManager)
+        NetworkRequestDomainFilter.install(null, eventManager)
+
+        assertSame(host, eventManager.listener)
+    }
+
+    @Test
+    fun installingNullWithoutAHostListenerRestoresTheEventManager() {
+        val eventManager = EventManagerImpl()
+
+        NetworkRequestDomainFilter.install(listOf("sahi.com"), eventManager)
+        NetworkRequestDomainFilter.install(null, eventManager)
+
+        assertSame(eventManager, eventManager.listener)
+    }
+
+    @Test
+    fun installFiltersInsideSessionReplaysListener() {
+        val eventManager = EventManagerImpl()
+        val host = RecordingListener()
+        val composite = CompositeEventListener(RecordingListener())
+        composite.setUserListener(host)
+        eventManager.setEventListener(composite)
+
+        NetworkRequestDomainFilter.install(listOf("sahi.com"), eventManager)
+
+        assertSame(composite, eventManager.listener)
+        assertSame(host, (composite.userListener as NetworkRequestDomainFilter).previous)
+        assertFalse(composite.onEventAdded(request("sdk-03.moengage.com")))
+
+        NetworkRequestDomainFilter.install(null, eventManager)
+
+        assertSame(host, composite.userListener)
+    }
+
+    @Test
+    fun installingNullInsideSessionReplayClearsAnAddedUserListener() {
+        val eventManager = EventManagerImpl()
+        val composite = CompositeEventListener(RecordingListener())
+        eventManager.setEventListener(composite)
+
+        NetworkRequestDomainFilter.install(listOf("sahi.com"), eventManager)
+        NetworkRequestDomainFilter.install(null, eventManager)
+
+        assertNull(composite.userListener)
+    }
+
+    private fun restored(event: AnalyticsEvent) =
+        AnalyticsEvent.eventFromJsonString(event.eventUUID, event.asJsonObject().toString())
+
     private fun request(domain: String) = NetworkRequestEvent(domainAttribute(domain))
 
     private fun requestError(domain: String) = NetworkRequestErrorEvent(domainAttribute(domain))
@@ -89,13 +194,13 @@ class NetworkRequestDomainFilterTest {
     private fun domainAttribute(domain: String) =
         mutableSetOf(AnalyticsAttribute(AnalyticsAttribute.REQUEST_DOMAIN_ATTRIBUTE, domain))
 
-    private class RecordingListener : EventListener {
+    private class RecordingListener(private val accept: Boolean = true) : EventListener {
         var added = 0
         val calls = mutableListOf<String>()
 
         override fun onEventAdded(event: AnalyticsEvent): Boolean {
             added++
-            return true
+            return accept
         }
 
         override fun onEventOverflow(event: AnalyticsEvent): Boolean {
@@ -116,7 +221,9 @@ class NetworkRequestDomainFilterTest {
             calls += "time:$maxBufferTimeInSec"
         }
 
-        override fun onEventFlush() {}
+        override fun onEventFlush() {
+            calls += "flush"
+        }
 
         override fun onStart(eventManager: EventManager) {}
 

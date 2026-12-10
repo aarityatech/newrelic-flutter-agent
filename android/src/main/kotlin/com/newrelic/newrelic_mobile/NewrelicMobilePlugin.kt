@@ -18,11 +18,11 @@ import com.newrelic.agent.android.analytics.AnalyticsAttribute
 import com.newrelic.agent.android.analytics.AnalyticsControllerImpl
 import com.newrelic.agent.android.analytics.AnalyticsEvent
 import com.newrelic.agent.android.analytics.EventListener
-import com.newrelic.agent.android.analytics.NetworkRequestErrorEvent
-import com.newrelic.agent.android.analytics.NetworkRequestEvent
+import com.newrelic.agent.android.analytics.EventManagerImpl
 import com.newrelic.agent.android.logging.AgentLog
 import com.newrelic.agent.android.logging.LogLevel
 import com.newrelic.agent.android.metric.MetricUnit
+import com.newrelic.agent.android.sessionReplay.CompositeEventListener
 import com.newrelic.agent.android.stats.StatsEngine
 import com.newrelic.agent.android.util.NetworkFailure
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -127,8 +127,7 @@ class NewrelicMobilePlugin : FlutterPlugin, MethodCallHandler {
                     NewRelic.disableFeature(FeatureFlag.DistributedTracing)
                 }
 
-                call.argument<List<String>>("reportedNetworkRequestDomains")
-                    ?.let { NetworkRequestDomainFilter.install(it) }
+                NetworkRequestDomainFilter.install(call.argument("reportedNetworkRequestDomains"))
 
                 val useDefaultCollectorAddress =
                     call.argument<String>("collectorAddress") == null ||
@@ -490,20 +489,21 @@ class NewrelicMobilePlugin : FlutterPlugin, MethodCallHandler {
  * Keeps MobileRequest/MobileRequestError events only for [domains] and their
  * subdomains, manually reported ones included. Android weaves HTTP calls into
  * third-party SDKs at build time, so vetoing the event before it is queued is
- * the only hook. Every other callback goes to the agent's own listener.
+ * the only hook. Every other callback goes to the [previous] listener.
  */
 internal class NetworkRequestDomainFilter(
     domains: List<String>,
-    private val defaults: EventListener,
-) : EventListener by defaults {
+    val previous: EventListener,
+) : EventListener by previous {
 
     private val domains = domains.map { it.lowercase() }
 
     override fun onEventAdded(event: AnalyticsEvent): Boolean =
-        isReported(event) && defaults.onEventAdded(event)
+        isReported(event) && previous.onEventAdded(event)
 
     private fun isReported(event: AnalyticsEvent): Boolean {
-        if (event !is NetworkRequestEvent && event !is NetworkRequestErrorEvent) return true
+        // Events restored from disk lose their subclass, so match on the type.
+        if (event.eventType !in requestEventTypes) return true
 
         val domain = event.attributeSet
             .firstOrNull { it.name == AnalyticsAttribute.REQUEST_DOMAIN_ATTRIBUTE }
@@ -515,14 +515,42 @@ internal class NetworkRequestDomainFilter(
     }
 
     companion object {
-        /** Call before NewRelic.start() so requests made while it starts are filtered. */
-        fun install(domains: List<String>) {
-            // The event manager is the agent's default listener. Not its current
-            // listener: with session replay on, setEventListener nests ours in that
-            // one, and delegating to it would recurse.
-            val defaults =
-                AnalyticsControllerImpl.getInstance().eventManager as? EventListener ?: return
-            NewRelic.setEventListener(NetworkRequestDomainFilter(domains, defaults))
+        private val requestEventTypes = setOf(
+            AnalyticsEvent.EVENT_TYPE_MOBILE_REQUEST,
+            AnalyticsEvent.EVENT_TYPE_MOBILE_REQUEST_ERROR,
+        )
+
+        /**
+         * Call before NewRelic.start(), so requests made while it starts and
+         * stored events it restores are filtered. Null removes the filter.
+         */
+        fun install(domains: List<String>?) {
+            val eventManager =
+                AnalyticsControllerImpl.getInstance().eventManager as? EventManagerImpl ?: return
+            install(domains, eventManager)
+        }
+
+        // Takes the listener slot directly: NewRelic.setEventListener would drop
+        // a host listener, or nest the event manager inside session replay's.
+        internal fun install(domains: List<String>?, eventManager: EventManagerImpl) {
+            when (val current = eventManager.listener) {
+                is CompositeEventListener -> current.setUserListener(
+                    wrap(domains, current.userListener, eventManager)
+                        .takeUnless { it === eventManager }
+                )
+
+                else -> eventManager.setEventListener(wrap(domains, current, eventManager))
+            }
+        }
+
+        private fun wrap(
+            domains: List<String>?,
+            current: EventListener?,
+            eventManager: EventManagerImpl,
+        ): EventListener {
+            val previous =
+                (current as? NetworkRequestDomainFilter)?.previous ?: current ?: eventManager
+            return domains?.let { NetworkRequestDomainFilter(it, previous) } ?: previous
         }
     }
 }
