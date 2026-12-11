@@ -18,7 +18,9 @@ import com.newrelic.agent.android.analytics.AnalyticsAttribute
 import com.newrelic.agent.android.analytics.AnalyticsControllerImpl
 import com.newrelic.agent.android.analytics.AnalyticsEvent
 import com.newrelic.agent.android.analytics.EventListener
+import com.newrelic.agent.android.analytics.EventManager
 import com.newrelic.agent.android.analytics.EventManagerImpl
+import com.newrelic.agent.android.analytics.EventTransformAdapter
 import com.newrelic.agent.android.logging.AgentLog
 import com.newrelic.agent.android.logging.LogLevel
 import com.newrelic.agent.android.metric.MetricUnit
@@ -490,16 +492,39 @@ class NewrelicMobilePlugin : FlutterPlugin, MethodCallHandler {
  * subdomains, manually reported ones included. Android weaves HTTP calls into
  * third-party SDKs at build time, so vetoing the event before it is queued is
  * the only hook. Every other callback goes to the [previous] listener.
+ *
+ * Extends EventTransformAdapter because the SDK redacts transaction URLs only
+ * when the installed listener is one; it delegates to the previous adapter's rules.
  */
 internal class NetworkRequestDomainFilter(
     domains: List<String>,
     val previous: EventListener,
-) : EventListener by previous {
+) : EventTransformAdapter() {
 
     private val domains = domains.map { it.lowercase() }
 
     override fun onEventAdded(event: AnalyticsEvent): Boolean =
         isReported(event) && previous.onEventAdded(event)
+
+    override fun onAttributeTransform(attributeName: String?, attributeValue: String?): String? =
+        (previous as? EventTransformAdapter)?.onAttributeTransform(attributeName, attributeValue)
+            ?: attributeValue
+
+    override fun onEventOverflow(event: AnalyticsEvent) = previous.onEventOverflow(event)
+
+    override fun onEventEvicted(event: AnalyticsEvent) = previous.onEventEvicted(event)
+
+    override fun onEventQueueSizeExceeded(queueSize: Int) =
+        previous.onEventQueueSizeExceeded(queueSize)
+
+    override fun onEventQueueTimeExceeded(queueTime: Int) =
+        previous.onEventQueueTimeExceeded(queueTime)
+
+    override fun onEventFlush() = previous.onEventFlush()
+
+    override fun onStart(eventManager: EventManager) = previous.onStart(eventManager)
+
+    override fun onShutdown() = previous.onShutdown()
 
     private fun isReported(event: AnalyticsEvent): Boolean {
         // Events restored from disk lose their subclass, so match on the type.

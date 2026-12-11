@@ -6,13 +6,18 @@
 package com.newrelic.newrelic_mobile
 
 import com.newrelic.agent.android.analytics.AnalyticsAttribute
+import com.newrelic.agent.android.analytics.AnalyticsControllerImpl
 import com.newrelic.agent.android.analytics.AnalyticsEvent
 import com.newrelic.agent.android.analytics.CustomEvent
 import com.newrelic.agent.android.analytics.EventListener
 import com.newrelic.agent.android.analytics.EventManager
 import com.newrelic.agent.android.analytics.EventManagerImpl
+import com.newrelic.agent.android.analytics.NetworkEventTransformer
 import com.newrelic.agent.android.analytics.NetworkRequestErrorEvent
 import com.newrelic.agent.android.analytics.NetworkRequestEvent
+import com.newrelic.agent.android.harvest.Harvest
+import com.newrelic.agent.android.measurement.HttpTransactionMeasurement
+import com.newrelic.agent.android.measurement.consumer.HttpTransactionMeasurementConsumer
 import com.newrelic.agent.android.sessionReplay.CompositeEventListener
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -187,6 +192,32 @@ class NetworkRequestDomainFilterTest {
         NetworkRequestDomainFilter.install(null, eventManager)
 
         assertNull(composite.userListener)
+    }
+
+    @Test
+    fun keepsTheHostsRedactionOfTransactionUrls() {
+        val eventManager = AnalyticsControllerImpl.getInstance().eventManager as EventManagerImpl
+        eventManager.setEventListener(NetworkEventTransformer(mapOf("/orders/\\d+" to "/orders/redacted")))
+        NetworkRequestDomainFilter.install(listOf("sahi.com"), eventManager)
+        Harvest.setInstance(Harvest())
+        Harvest.getInstance().createHarvester()
+
+        try {
+            HttpTransactionMeasurementConsumer().consumeMeasurement(
+                HttpTransactionMeasurement("https://apis.sahi.com/orders/12345", "GET", 200, 0, 0, 1.0, 0, 0, null)
+            )
+
+            val urls = Harvest.getInstance().harvestData.httpTransactions.httpTransactions.map { it.url }
+            assertEquals(listOf("https://apis.sahi.com/orders/redacted"), urls)
+        } finally {
+            eventManager.setEventListener(null)
+            Harvest.setInstance(Harvest())
+        }
+    }
+
+    @Test
+    fun leavesTransactionUrlsAloneWithoutAHostAdapter() {
+        assertEquals("https://apis.sahi.com/orders/1", filter.onAttributeTransform(AnalyticsAttribute.REQUEST_URL_ATTRIBUTE, "https://apis.sahi.com/orders/1"))
     }
 
     private fun urlOnly() =
