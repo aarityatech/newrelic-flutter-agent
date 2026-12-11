@@ -507,8 +507,10 @@ internal class NetworkRequestDomainFilter(
         isReported(event) && previous.onEventAdded(event)
 
     override fun onAttributeTransform(attributeName: String?, attributeValue: String?): String? =
-        (previous as? EventTransformAdapter)?.onAttributeTransform(attributeName, attributeValue)
-            ?: attributeValue
+        when (val host = previous) {
+            is EventTransformAdapter -> host.onAttributeTransform(attributeName, attributeValue)
+            else -> attributeValue
+        }
 
     override fun onEventOverflow(event: AnalyticsEvent) = previous.onEventOverflow(event)
 
