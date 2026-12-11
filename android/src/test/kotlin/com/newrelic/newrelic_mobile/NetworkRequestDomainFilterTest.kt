@@ -49,8 +49,13 @@ class NetworkRequestDomainFilterTest {
     }
 
     @Test
-    fun keepsNetworkEventsWithoutADomain() {
-        assertTrue(filter.onEventAdded(NetworkRequestEvent(mutableSetOf())))
+    fun dropsRequestsWithoutADomain() {
+        val dropAll = NetworkRequestDomainFilter(emptyList(), defaults)
+
+        for (listed in listOf(filter, dropAll)) {
+            assertFalse(listed.onEventAdded(NetworkRequestEvent(urlOnly())))
+            assertFalse(listed.onEventAdded(NetworkRequestErrorEvent(urlOnly())))
+        }
     }
 
     @Test
@@ -183,6 +188,9 @@ class NetworkRequestDomainFilterTest {
 
         assertNull(composite.userListener)
     }
+
+    private fun urlOnly() =
+        mutableSetOf(AnalyticsAttribute(AnalyticsAttribute.REQUEST_URL_ATTRIBUTE, "not a url"))
 
     private fun restored(event: AnalyticsEvent) =
         AnalyticsEvent.eventFromJsonString(event.eventUUID, event.asJsonObject().toString())

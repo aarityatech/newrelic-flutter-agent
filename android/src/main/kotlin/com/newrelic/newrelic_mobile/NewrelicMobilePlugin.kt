@@ -509,7 +509,7 @@ internal class NetworkRequestDomainFilter(
             .firstOrNull { it.name == AnalyticsAttribute.REQUEST_DOMAIN_ATTRIBUTE }
             ?.stringValue
             ?.lowercase()
-            ?: return true
+            ?: return false
 
         return domains.any { domain == it || domain.endsWith(".$it") }
     }
