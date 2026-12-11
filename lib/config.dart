@@ -15,6 +15,16 @@ class Config {
   final bool httpResponseBodyCaptureEnabled;
   final bool loggingEnabled;
   final bool webViewInstrumentation;
+
+  /// iOS only: when false, the agent doesn't swizzle NSURLSession, so it
+  /// stops recording URLSession requests. Requests reported through
+  /// `noticeHttpTransaction` are unaffected.
+  final bool nsUrlSessionInstrumentationEnabled;
+
+  /// Android only: when set, MobileRequest and MobileRequestError events are
+  /// kept only for these domains and their subdomains, including requests
+  /// reported through `noticeHttpTransaction`. Null keeps every domain.
+  final List<String>? reportedNetworkRequestDomains;
   final bool printStatementAsEventsEnabled;
   final bool httpInstrumentationEnabled;
   final bool fedRampEnabled;
@@ -36,6 +46,8 @@ class Config {
       this.networkErrorRequestEnabled = true,
       this.networkRequestEnabled = true,
       this.webViewInstrumentation = true,
+      this.nsUrlSessionInstrumentationEnabled = true,
+      this.reportedNetworkRequestDomains,
       this.printStatementAsEventsEnabled = true,
       this.httpInstrumentationEnabled = true,
       this.fedRampEnabled = false,

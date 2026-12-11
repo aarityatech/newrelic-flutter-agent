@@ -162,6 +162,9 @@ class NewrelicMobile {
       'applicationToken': config.accessToken,
       'dartVersion': Platform.version,
       'webViewInstrumentation': config.webViewInstrumentation,
+      'nsUrlSessionInstrumentationEnabled':
+          config.nsUrlSessionInstrumentationEnabled,
+      'reportedNetworkRequestDomains': config.reportedNetworkRequestDomains,
       'analyticsEventEnabled': config.analyticsEventEnabled,
       'crashReportingEnabled': config.crashReportingEnabled,
       'interactionTracingEnabled': config.interactionTracingEnabled,

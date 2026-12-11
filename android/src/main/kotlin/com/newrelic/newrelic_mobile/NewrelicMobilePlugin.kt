@@ -14,9 +14,17 @@ import com.newrelic.agent.android.ApplicationFramework
 import com.newrelic.agent.android.FeatureFlag
 import com.newrelic.agent.android.HttpHeaders
 import com.newrelic.agent.android.NewRelic
+import com.newrelic.agent.android.analytics.AnalyticsAttribute
+import com.newrelic.agent.android.analytics.AnalyticsControllerImpl
+import com.newrelic.agent.android.analytics.AnalyticsEvent
+import com.newrelic.agent.android.analytics.EventListener
+import com.newrelic.agent.android.analytics.EventManager
+import com.newrelic.agent.android.analytics.EventManagerImpl
+import com.newrelic.agent.android.analytics.EventTransformAdapter
 import com.newrelic.agent.android.logging.AgentLog
 import com.newrelic.agent.android.logging.LogLevel
 import com.newrelic.agent.android.metric.MetricUnit
+import com.newrelic.agent.android.sessionReplay.CompositeEventListener
 import com.newrelic.agent.android.stats.StatsEngine
 import com.newrelic.agent.android.util.NetworkFailure
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -120,6 +128,8 @@ class NewrelicMobilePlugin : FlutterPlugin, MethodCallHandler {
                 } else {
                     NewRelic.disableFeature(FeatureFlag.DistributedTracing)
                 }
+
+                NetworkRequestDomainFilter.install(call.argument("reportedNetworkRequestDomains"))
 
                 val useDefaultCollectorAddress =
                     call.argument<String>("collectorAddress") == null ||
@@ -476,3 +486,98 @@ class NewrelicMobilePlugin : FlutterPlugin, MethodCallHandler {
 }
 
 
+
+/**
+ * Keeps MobileRequest/MobileRequestError events only for [domains] and their
+ * subdomains, manually reported ones included. Android weaves HTTP calls into
+ * third-party SDKs at build time, so vetoing the event before it is queued is
+ * the only hook. Every other callback goes to the [previous] listener.
+ *
+ * Extends EventTransformAdapter because the SDK redacts transaction URLs only
+ * when the installed listener is one; it delegates to the previous adapter's rules.
+ */
+internal class NetworkRequestDomainFilter(
+    domains: List<String>,
+    val previous: EventListener,
+) : EventTransformAdapter() {
+
+    private val domains = domains.map { it.lowercase() }
+
+    override fun onEventAdded(event: AnalyticsEvent): Boolean =
+        isReported(event) && previous.onEventAdded(event)
+
+    override fun onAttributeTransform(attributeName: String?, attributeValue: String?): String? =
+        when (val host = previous) {
+            is EventTransformAdapter -> host.onAttributeTransform(attributeName, attributeValue)
+            else -> attributeValue
+        }
+
+    override fun onEventOverflow(event: AnalyticsEvent) = previous.onEventOverflow(event)
+
+    override fun onEventEvicted(event: AnalyticsEvent) = previous.onEventEvicted(event)
+
+    override fun onEventQueueSizeExceeded(queueSize: Int) =
+        previous.onEventQueueSizeExceeded(queueSize)
+
+    override fun onEventQueueTimeExceeded(queueTime: Int) =
+        previous.onEventQueueTimeExceeded(queueTime)
+
+    override fun onEventFlush() = previous.onEventFlush()
+
+    override fun onStart(eventManager: EventManager) = previous.onStart(eventManager)
+
+    override fun onShutdown() = previous.onShutdown()
+
+    private fun isReported(event: AnalyticsEvent): Boolean {
+        // Events restored from disk lose their subclass, so match on the type.
+        if (event.eventType !in requestEventTypes) return true
+
+        val domain = event.attributeSet
+            .firstOrNull { it.name == AnalyticsAttribute.REQUEST_DOMAIN_ATTRIBUTE }
+            ?.stringValue
+            ?.lowercase()
+            ?: return false
+
+        return domains.any { domain == it || domain.endsWith(".$it") }
+    }
+
+    companion object {
+        private val requestEventTypes = setOf(
+            AnalyticsEvent.EVENT_TYPE_MOBILE_REQUEST,
+            AnalyticsEvent.EVENT_TYPE_MOBILE_REQUEST_ERROR,
+        )
+
+        /**
+         * Call before NewRelic.start(), so requests made while it starts and
+         * stored events it restores are filtered. Null removes the filter.
+         */
+        fun install(domains: List<String>?) {
+            val eventManager =
+                AnalyticsControllerImpl.getInstance().eventManager as? EventManagerImpl ?: return
+            install(domains, eventManager)
+        }
+
+        // Takes the listener slot directly: NewRelic.setEventListener would drop
+        // a host listener, or nest the event manager inside session replay's.
+        internal fun install(domains: List<String>?, eventManager: EventManagerImpl) {
+            when (val current = eventManager.listener) {
+                is CompositeEventListener -> current.setUserListener(
+                    wrap(domains, current.userListener, eventManager)
+                        .takeUnless { it === eventManager }
+                )
+
+                else -> eventManager.setEventListener(wrap(domains, current, eventManager))
+            }
+        }
+
+        private fun wrap(
+            domains: List<String>?,
+            current: EventListener?,
+            eventManager: EventManagerImpl,
+        ): EventListener {
+            val previous =
+                (current as? NetworkRequestDomainFilter)?.previous ?: current ?: eventManager
+            return domains?.let { NetworkRequestDomainFilter(it, previous) } ?: previous
+        }
+    }
+}

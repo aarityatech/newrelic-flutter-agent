@@ -18,6 +18,8 @@ void main() {
     expect(true, config.offlineStorageEnabled);
     expect(false, config.backgroundReportingEnabled);
     expect(false, config.newEventSystemEnabled);
+    expect(true, config.nsUrlSessionInstrumentationEnabled);
+    expect(null, config.reportedNetworkRequestDomains);
     expect(true, config.collectorAddress.isEmpty);
     expect(LogLevel.WARN, config.logLevel);
   });

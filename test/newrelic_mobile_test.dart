@@ -88,6 +88,8 @@ void main() {
     'applicationToken': appToken,
     'dartVersion': Platform.version,
     'webViewInstrumentation': true,
+    'nsUrlSessionInstrumentationEnabled': true,
+    'reportedNetworkRequestDomains': null,
     'analyticsEventEnabled': true,
     'crashReportingEnabled': true,
     'interactionTracingEnabled': true,
@@ -887,6 +889,44 @@ void main() {
 
     params['networkRequestEnabled'] = true;
     params['networkErrorRequestEnabled'] = true;
+  });
+
+  test(
+      'agent should start with AppToken with NSURLSession instrumentation disabled',
+      () async {
+    Config config = Config(
+        accessToken: appToken, nsUrlSessionInstrumentationEnabled: false);
+    await NewrelicMobile.instance.startAgent(config);
+
+    params['nsUrlSessionInstrumentationEnabled'] = false;
+
+    expect(methodCalLogs, <Matcher>[
+      isMethodCall(
+        'startAgent',
+        arguments: params,
+      )
+    ]);
+
+    params['nsUrlSessionInstrumentationEnabled'] = true;
+  });
+
+  test('agent should start with AppToken with reported request domains',
+      () async {
+    Config config = Config(
+        accessToken: appToken,
+        reportedNetworkRequestDomains: ['example.com', 'vendor.co']);
+    await NewrelicMobile.instance.startAgent(config);
+
+    params['reportedNetworkRequestDomains'] = ['example.com', 'vendor.co'];
+
+    expect(methodCalLogs, <Matcher>[
+      isMethodCall(
+        'startAgent',
+        arguments: params,
+      )
+    ]);
+
+    params['reportedNetworkRequestDomains'] = null;
   });
 
   test('agent should start with AppToken with analytics disabled', () async {
